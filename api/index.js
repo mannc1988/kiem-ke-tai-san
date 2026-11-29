@@ -1509,7 +1509,114 @@ if (action === 'server_history2') {
 
             return res.json({ success: true, message: 'Đã ghi nhận lịch sử kiểm kê!' });
         }
+        // 6.1. IMPORT LỊCH SỬ KIỂM KÊ THEO LÔ (LOG: AUDIT)
+        if (action === 'import_history_batch' && req.method === 'POST') {
+            const { payloads, currentUser } = req.body;
 
+            if (!payloads || !Array.isArray(payloads) || payloads.length === 0) {
+                return res.status(400).json({ success: false, error: 'Không có dữ liệu hợp lệ để import lịch sử kiểm kê!' });
+            }
+
+            let successCount = 0;
+            let duplicateCount = 0;
+            let batchErrors = [];
+
+            // Đọc toàn bộ lịch sử hiện có để kiểm tra trùng (dotId + tsId) sau khi giải mã AES
+            const [allHistories] = await connection.execute('SELECT dotId, tsId FROM lich_su_kk');
+            const existingPairs = new Set();
+            for (const row of allHistories) {
+                const dbDotId = decryptData(row.dotId).toString().trim();
+                const dbTsId = decryptData(row.tsId).toString().trim();
+                if (dbDotId && dbTsId) {
+                    existingPairs.add(`${dbDotId}|||${dbTsId}`);
+                }
+            }
+
+            for (let i = 0; i < payloads.length; i++) {
+                const p = payloads[i] || {};
+                const {
+                    tsId, phong_ban, so_serial, nguoiKK, ghiChu,
+                    dotId, ket_qua_kk, phuong_an_xl, tep_dinh_kem, thoiGian, tsName
+                } = p;
+
+                if (!dotId || !tsId) {
+                    batchErrors.push('Dòng ' + (i + 1) + ': Thiếu thông tin Đợt kiểm kê hoặc Mã tài sản.');
+                    continue;
+                }
+
+                const rawTargetDotId = decryptData(dotId).toString().trim();
+                const rawTargetTsId = decryptData(tsId).toString().trim();
+                const pairKey = `${rawTargetDotId}|||${rawTargetTsId}`;
+
+                if (existingPairs.has(pairKey)) {
+                    duplicateCount++;
+                    batchErrors.push('Dòng ' + (i + 1) + ' [Mã: ' + rawTargetTsId + ']: Đã được kiểm kê trong đợt này.');
+                    continue;
+                }
+
+                const decPhongBan = decryptData(phong_ban) || '';
+                const decSerial = decryptData(so_serial) || '';
+                const decNguoiKK = decryptData(nguoiKK) || currentUser || '';
+                const decGhiChu = decryptData(ghiChu) || '';
+                const decKetQua = decryptData(ket_qua_kk || 'Khớp danh mục') || 'Khớp danh mục';
+                const decPhuongAn = decryptData(phuong_an_xl || 'Giữ nguyên') || 'Giữ nguyên';
+                const decTepDinhKem = decryptData(tep_dinh_kem || '') || '';
+                const decThoiGian = decryptData(thoiGian) || new Date().toLocaleString('vi-VN');
+                const decTsName = decryptData(tsName) || '';
+
+                const encTsId = encryptData(rawTargetTsId);
+                const encPhongBan = encryptData(decPhongBan);
+                const encSerial = encryptData(decSerial);
+                const encNguoiKK = encryptData(decNguoiKK);
+                const encGhiChu = encryptData(decGhiChu);
+                const encDotId = encryptData(rawTargetDotId);
+                const encKetQua = encryptData(decKetQua);
+                const encPhuongAn = encryptData(decPhuongAn);
+                const encTepDinhKem = encryptData(decTepDinhKem);
+                const encThoiGian = encryptData(decThoiGian);
+                const encTsName = encryptData(decTsName);
+
+                try {
+                    await connection.execute(
+                        'INSERT INTO lich_su_kk (tsId, phong_ban, so_serial, nguoiKK, ghiChu, dotId, ket_qua_kk, phuong_an_xl, tep_dinh_kem, thoiGian, tsName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        [encTsId, encPhongBan, encSerial, encNguoiKK, encGhiChu, encDotId, encKetQua, encPhuongAn, encTepDinhKem, encThoiGian, encTsName]
+                    );
+
+                    existingPairs.add(pairKey);
+                    successCount++;
+
+                    await logAssetAction(connection, {
+                        ts_id: rawTargetTsId,
+                        action_type: 'AUDIT',
+                        performed_by: decNguoiKK || currentUser || 'Cán bộ kiểm kê',
+                        old_data: null,
+                        new_data: {
+                            dotId: rawTargetDotId,
+                            tsId: rawTargetTsId,
+                            tsName: decTsName,
+                            phong_ban: decPhongBan,
+                            so_serial: decSerial,
+                            ket_qua_kk: decKetQua,
+                            phuong_an_xl: decPhuongAn,
+                            nguoiKK: decNguoiKK,
+                            ghiChu: decGhiChu,
+                            tep_dinh_kem: decTepDinhKem,
+                            thoiGian: decThoiGian
+                        },
+                        note: 'Import Excel lịch sử kiểm kê cho đợt ID [' + rawTargetDotId + ']'
+                    });
+                } catch (insertErr) {
+                    batchErrors.push('Lỗi thêm mới mã ' + rawTargetTsId + ': ' + insertErr.message);
+                }
+            }
+
+            return res.json({
+                success: true,
+                successCount,
+                duplicateCount,
+                errors: batchErrors
+            });
+        }
         // 7. XÓA LỊCH SỬ KIỂM KÊ (LOG: DELETE)
         if (action === 'delete_history' && req.method === 'POST') {
             const { id, currentUser } = req.body;
