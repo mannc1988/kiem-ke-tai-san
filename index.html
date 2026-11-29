@@ -4138,6 +4138,207 @@ const auditLogTable = $('#auditLogDataTable').DataTable({
             XLSX.utils.book_append_sheet(wb, ws, "DanhSachTaiSan");
             XLSX.writeFile(wb, "Template_DanhMuc_TaiSan.xlsx");
         }
+        // ==========================================
+        // 1. TẢI FILE MẪU EXCEL CHO LỊCH SỬ KIỂM KÊ
+        // ==========================================
+        function downloadHistoryTemplate(e) {
+            var evt = e || window.event;
+            if (evt && typeof evt.preventDefault === 'function') {
+                evt.preventDefault();
+            }
+
+            const defaultNguoiKK = document.getElementById('txtNguoiKK')?.value.trim() || 'Nguyễn Cao Mẩn';
+
+            const templateData = [
+                {
+                    "ma_tai_san": "CC00000144981",
+                    "ten_tai_san": "Switch CISCO Catalyst 2960",
+                    "phong_ban": "340 - TRUNG TÂM XỬ LÝ NỢ",
+                    "so_serial": "4CE514BGHZ",
+                    "nguoi_kk": defaultNguoiKK,
+                    "ket_qua_kk": "Khớp danh mục",
+                    "phuong_an_xl": "Giữ nguyên",
+                    "thoi_gian": new Date().toLocaleString('vi-VN'),
+                    "ghi_chu": "Import từ Excel"
+                }
+            ];
+
+            const ws = XLSX.utils.json_to_sheet(templateData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "LichSuKiemKe");
+            XLSX.writeFile(wb, "Template_LichSu_KiemKe.xlsx");
+        }
+
+        // ==========================================
+        // 2. IMPORT DỮ LIỆU EXCEL VÀO LỊCH SỬ KIỂM KÊ
+        // ==========================================
+        async function importHistoryExcelData(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            // Kiểm tra Đợt kiểm kê đang chọn ở mục 2
+            const selectDot = document.getElementById('selectDot');
+            const dotId = selectDot ? selectDot.value : '';
+
+            if (!dotId) {
+                Swal.fire('Chưa chọn đợt', 'Vui lòng chọn một Đợt Kiểm Kê cụ thể ở mục 2 trước khi Import Excel!', 'warning');
+                e.target.value = '';
+                return;
+            }
+
+            const currentDotObj = listDotKiemKe.find(d => String(d.id) === String(dotId));
+            if (currentDotObj && Number(currentDotObj.active) === 0) {
+                Swal.fire('Đợt đã khóa', `Đợt kiểm kê [${currentDotObj.name}] đã bị khóa. Không thể import thêm dữ liệu!`, 'error');
+                e.target.value = '';
+                return;
+            }
+
+            const currentDotName = currentDotObj ? currentDotObj.name : `Đợt ID: ${dotId}`;
+            const defaultNguoiKK = document.getElementById('txtNguoiKK')?.value.trim() || 'Nhân viên';
+
+            // Hỏi xác nhận trước khi chạy
+            const confirmImport = await Swal.fire({
+                title: 'Xác nhận Import Lịch Sử Kiểm Kê?',
+                html: `Dữ liệu từ file Excel sẽ được ghi nhận vào đợt:<br><b class="text-primary">${currentDotName}</b>`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fa-solid fa-upload me-1"></i> Bắt đầu Import',
+                cancelButtonText: 'Hủy',
+                confirmButtonColor: '#0dcaf0'
+            });
+
+            if (!confirmImport.isConfirmed) {
+                e.target.value = '';
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = async function (event) {
+                try {
+                    const data = new Uint8Array(event.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                    const rows = XLSX.utils.sheet_to_json(worksheet);
+
+                    if (rows.length === 0) {
+                        Swal.fire('Cảnh báo', 'File Excel không có dữ liệu!', 'warning');
+                        e.target.value = '';
+                        return;
+                    }
+
+                    Swal.fire({
+                        title: 'Đang kiểm tra & đồng bộ lịch sử...',
+                        html: `Đang xử lý <b>0 / ${rows.length}</b> dòng...`,
+                        allowOutsideClick: false,
+                        didOpen: () => { Swal.showLoading(); }
+                    });
+
+                    let successCount = 0;
+                    let errorDetails = [];
+
+                    for (let i = 0; i < rows.length; i++) {
+                        const row = rows[i];
+                        const rowIndex = i + 2;
+
+                        // Cập nhật tiến độ trên modal
+                        Swal.update({
+                            html: `Đang đồng bộ dòng <b>${i + 1} / ${rows.length}</b> vào đợt <b>${currentDotName}</b>...`
+                        });
+
+                        // Hỗ trợ đọc cả tên cột không dấu (file mẫu) và có dấu (file xuất báo cáo)
+                        const tsId = String(row['ma_tai_san'] || row['tsId'] || row['Mã Tài Sản'] || '').trim();
+                        if (!tsId) {
+                            errorDetails.push(`Dòng ${rowIndex}: Cột [Mã Tài Sản] bị trống.`);
+                            continue;
+                        }
+
+                        // Tự động tra cứu thông tin từ Danh Mục Tài Sản gốc nếu file Excel để trống Tên/Phòng ban/Serial
+                        const assetObj = danhSachTS.find(t => String(t.ma_tai_san).trim() === tsId);
+
+                        const rawTsName = String(row['ten_tai_san'] || row['tsName'] || row['Tên Tài Sản'] || (assetObj ? assetObj.ten_tai_san : `Tài sản (${tsId})`)).trim();
+                        const rawPhongBan = String(row['phong_ban'] || row['Phòng Ban'] || (assetObj ? assetObj.phong_ban_quan_ly : '') || '').trim();
+                        const rawSerial = String(row['so_serial'] || row['Số Serial'] || (assetObj ? assetObj.so_serial : '') || '').trim();
+                        const nguoiKK = String(row['nguoi_kk'] || row['nguoiKK'] || row['Cán Bộ KK'] || defaultNguoiKK).trim();
+                        const rawKetQua = String(row['ket_qua_kk'] || row['Kết Quả KK'] || 'Khớp danh mục').trim();
+                        const rawPhuongAn = String(row['phuong_an_xl'] || row['Phương Án XL'] || 'Giữ nguyên').trim();
+                        const thoiGian = String(row['thoi_gian'] || row['thoiGian'] || row['Thời Gian'] || new Date().toLocaleString('vi-VN')).trim();
+                        const rawGhiChu = String(row['ghi_chu'] || row['ghiChu'] || row['Ghi Chú'] || 'Import từ Excel').trim();
+
+                        // Đóng gói payload đúng chuẩn mã hóa như hàm onScanSuccess()
+                        const payload = {
+                            dotId: dotId,
+                            tsId: tsId,
+                            tsName: encryptData(rawTsName),
+                            phong_ban: encryptData(rawPhongBan),
+                            so_serial: encryptData(rawSerial),
+                            nguoiKK: nguoiKK,
+                            ket_qua_kk: encryptData(rawKetQua),
+                            phuong_an_xl: encryptData(rawPhuongAn),
+                            tep_dinh_kem: encryptData(''),
+                            thoiGian: thoiGian,
+                            ghiChu: encryptData(rawGhiChu)
+                        };
+
+                        try {
+                            const response = await fetch(`${API_URL}?action=history`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                            const resJson = await response.json();
+
+                            if (response.ok && resJson.success) {
+                                successCount++;
+                            } else {
+                                errorDetails.push(`Dòng ${rowIndex} [Mã: ${tsId}]: ${resJson.error || 'Đã tồn tại trong đợt này hoặc lỗi server'}`);
+                            }
+                        } catch (reqErr) {
+                            errorDetails.push(`Dòng ${rowIndex} [Mã: ${tsId}]: Lỗi kết nối máy chủ.`);
+                        }
+                    }
+
+                    e.target.value = '';
+                    refreshHistoryData();
+
+                    // Hiển thị báo cáo kết quả sau khi hoàn tất
+                    let htmlResult = `Đã ghi nhận thành công: <b class="text-success">${successCount}</b> / ${rows.length} dòng.<br>`;
+                    if (errorDetails.length > 0) {
+                        htmlResult += `<span class="text-danger">Bỏ qua / Lỗi: <b>${errorDetails.length}</b> dòng</span><br>`;
+                        htmlResult += `<div class="mt-2 text-start small border p-2 bg-light" style="max-height: 150px; overflow-y: auto;">${errorDetails.join('<br>')}</div>`;
+                    }
+
+                    Swal.fire({
+                        icon: errorDetails.length === 0 ? 'success' : 'warning',
+                        title: 'Hoàn Tất Import Lịch Sử Kiểm Kê!',
+                        html: htmlResult,
+                        width: '650px',
+                        confirmButtonText: 'Đóng',
+                        showDenyButton: errorDetails.length > 0,
+                        denyButtonText: 'Tải File Log Lỗi (.txt)',
+                        denyButtonColor: '#d33'
+                    }).then((res) => {
+                        if (res.isDenied) {
+                            const errorContent = `=== BÁO CÁO LỖI IMPORT LỊCH SỬ KIỂM KÊ (${new Date().toLocaleString('vi-VN')}) ===\nĐợt kiểm kê: ${currentDotName}\nTổng số lỗi: ${errorDetails.length}\n\n` + errorDetails.join('\n');
+                            const blob = new Blob([errorContent], { type: 'text/plain;charset=utf-8' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `Log_Loi_Import_KiemKe_${Date.now()}.txt`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            URL.revokeObjectURL(url);
+                        }
+                    });
+
+                } catch (err) {
+                    console.error('Lỗi đọc file Excel lịch sử:', err);
+                    Swal.fire('Lỗi', 'Không thể đọc cấu trúc file Excel này!', 'error');
+                    e.target.value = '';
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
         async function importExcelData(e) {
             const file = e.target.files[0];
             if (!file) return;
@@ -4374,6 +4575,207 @@ const auditLogTable = $('#auditLogDataTable').DataTable({
                 } catch (error) {
                     Swal.fire('Lỗi', 'Không thể đọc cấu trúc file Excel này!', 'error');
                     document.getElementById('excelFile').value = '';
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+        // ==========================================
+        // 1. TẢI FILE MẪU EXCEL CHO LỊCH SỬ KIỂM KÊ
+        // ==========================================
+        function downloadHistoryTemplate(e) {
+            var evt = e || window.event;
+            if (evt && typeof evt.preventDefault === 'function') {
+                evt.preventDefault();
+            }
+
+            const defaultNguoiKK = document.getElementById('txtNguoiKK')?.value.trim() || 'Nguyễn Cao Mẩn';
+
+            const templateData = [
+                {
+                    "ma_tai_san": "CC00000144981",
+                    "ten_tai_san": "Switch CISCO Catalyst 2960",
+                    "phong_ban": "340 - TRUNG TÂM XỬ LÝ NỢ",
+                    "so_serial": "4CE514BGHZ",
+                    "nguoi_kk": defaultNguoiKK,
+                    "ket_qua_kk": "Khớp danh mục",
+                    "phuong_an_xl": "Giữ nguyên",
+                    "thoi_gian": new Date().toLocaleString('vi-VN'),
+                    "ghi_chu": "Import từ Excel"
+                }
+            ];
+
+            const ws = XLSX.utils.json_to_sheet(templateData);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "LichSuKiemKe");
+            XLSX.writeFile(wb, "Template_LichSu_KiemKe.xlsx");
+        }
+
+        // ==========================================
+        // 2. IMPORT DỮ LIỆU EXCEL VÀO LỊCH SỬ KIỂM KÊ
+        // ==========================================
+        async function importHistoryExcelData(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            // Kiểm tra Đợt kiểm kê đang chọn ở mục 2
+            const selectDot = document.getElementById('selectDot');
+            const dotId = selectDot ? selectDot.value : '';
+
+            if (!dotId) {
+                Swal.fire('Chưa chọn đợt', 'Vui lòng chọn một Đợt Kiểm Kê cụ thể ở mục 2 trước khi Import Excel!', 'warning');
+                e.target.value = '';
+                return;
+            }
+
+            const currentDotObj = listDotKiemKe.find(d => String(d.id) === String(dotId));
+            if (currentDotObj && Number(currentDotObj.active) === 0) {
+                Swal.fire('Đợt đã khóa', `Đợt kiểm kê [${currentDotObj.name}] đã bị khóa. Không thể import thêm dữ liệu!`, 'error');
+                e.target.value = '';
+                return;
+            }
+
+            const currentDotName = currentDotObj ? currentDotObj.name : `Đợt ID: ${dotId}`;
+            const defaultNguoiKK = document.getElementById('txtNguoiKK')?.value.trim() || 'Nhân viên';
+
+            // Hỏi xác nhận trước khi chạy
+            const confirmImport = await Swal.fire({
+                title: 'Xác nhận Import Lịch Sử Kiểm Kê?',
+                html: `Dữ liệu từ file Excel sẽ được ghi nhận vào đợt:<br><b class="text-primary">${currentDotName}</b>`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fa-solid fa-upload me-1"></i> Bắt đầu Import',
+                cancelButtonText: 'Hủy',
+                confirmButtonColor: '#0dcaf0'
+            });
+
+            if (!confirmImport.isConfirmed) {
+                e.target.value = '';
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = async function (event) {
+                try {
+                    const data = new Uint8Array(event.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                    const rows = XLSX.utils.sheet_to_json(worksheet);
+
+                    if (rows.length === 0) {
+                        Swal.fire('Cảnh báo', 'File Excel không có dữ liệu!', 'warning');
+                        e.target.value = '';
+                        return;
+                    }
+
+                    Swal.fire({
+                        title: 'Đang kiểm tra & đồng bộ lịch sử...',
+                        html: `Đang xử lý <b>0 / ${rows.length}</b> dòng...`,
+                        allowOutsideClick: false,
+                        didOpen: () => { Swal.showLoading(); }
+                    });
+
+                    let successCount = 0;
+                    let errorDetails = [];
+
+                    for (let i = 0; i < rows.length; i++) {
+                        const row = rows[i];
+                        const rowIndex = i + 2;
+
+                        // Cập nhật tiến độ trên modal
+                        Swal.update({
+                            html: `Đang đồng bộ dòng <b>${i + 1} / ${rows.length}</b> vào đợt <b>${currentDotName}</b>...`
+                        });
+
+                        // Hỗ trợ đọc cả tên cột không dấu (file mẫu) và có dấu (file xuất báo cáo)
+                        const tsId = String(row['ma_tai_san'] || row['tsId'] || row['Mã Tài Sản'] || '').trim();
+                        if (!tsId) {
+                            errorDetails.push(`Dòng ${rowIndex}: Cột [Mã Tài Sản] bị trống.`);
+                            continue;
+                        }
+
+                        // Tự động tra cứu thông tin từ Danh Mục Tài Sản gốc nếu file Excel để trống Tên/Phòng ban/Serial
+                        const assetObj = danhSachTS.find(t => String(t.ma_tai_san).trim() === tsId);
+
+                        const rawTsName = String(row['ten_tai_san'] || row['tsName'] || row['Tên Tài Sản'] || (assetObj ? assetObj.ten_tai_san : `Tài sản (${tsId})`)).trim();
+                        const rawPhongBan = String(row['phong_ban'] || row['Phòng Ban'] || (assetObj ? assetObj.phong_ban_quan_ly : '') || '').trim();
+                        const rawSerial = String(row['so_serial'] || row['Số Serial'] || (assetObj ? assetObj.so_serial : '') || '').trim();
+                        const nguoiKK = String(row['nguoi_kk'] || row['nguoiKK'] || row['Cán Bộ KK'] || defaultNguoiKK).trim();
+                        const rawKetQua = String(row['ket_qua_kk'] || row['Kết Quả KK'] || 'Khớp danh mục').trim();
+                        const rawPhuongAn = String(row['phuong_an_xl'] || row['Phương Án XL'] || 'Giữ nguyên').trim();
+                        const thoiGian = String(row['thoi_gian'] || row['thoiGian'] || row['Thời Gian'] || new Date().toLocaleString('vi-VN')).trim();
+                        const rawGhiChu = String(row['ghi_chu'] || row['ghiChu'] || row['Ghi Chú'] || 'Import từ Excel').trim();
+
+                        // Đóng gói payload đúng chuẩn mã hóa như hàm onScanSuccess()
+                        const payload = {
+                            dotId: dotId,
+                            tsId: tsId,
+                            tsName: encryptData(rawTsName),
+                            phong_ban: encryptData(rawPhongBan),
+                            so_serial: encryptData(rawSerial),
+                            nguoiKK: nguoiKK,
+                            ket_qua_kk: encryptData(rawKetQua),
+                            phuong_an_xl: encryptData(rawPhuongAn),
+                            tep_dinh_kem: encryptData(''),
+                            thoiGian: thoiGian,
+                            ghiChu: encryptData(rawGhiChu)
+                        };
+
+                        try {
+                            const response = await fetch(`${API_URL}?action=history`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                            const resJson = await response.json();
+
+                            if (response.ok && resJson.success) {
+                                successCount++;
+                            } else {
+                                errorDetails.push(`Dòng ${rowIndex} [Mã: ${tsId}]: ${resJson.error || 'Đã tồn tại trong đợt này hoặc lỗi server'}`);
+                            }
+                        } catch (reqErr) {
+                            errorDetails.push(`Dòng ${rowIndex} [Mã: ${tsId}]: Lỗi kết nối máy chủ.`);
+                        }
+                    }
+
+                    e.target.value = '';
+                    refreshHistoryData();
+
+                    // Hiển thị báo cáo kết quả sau khi hoàn tất
+                    let htmlResult = `Đã ghi nhận thành công: <b class="text-success">${successCount}</b> / ${rows.length} dòng.<br>`;
+                    if (errorDetails.length > 0) {
+                        htmlResult += `<span class="text-danger">Bỏ qua / Lỗi: <b>${errorDetails.length}</b> dòng</span><br>`;
+                        htmlResult += `<div class="mt-2 text-start small border p-2 bg-light" style="max-height: 150px; overflow-y: auto;">${errorDetails.join('<br>')}</div>`;
+                    }
+
+                    Swal.fire({
+                        icon: errorDetails.length === 0 ? 'success' : 'warning',
+                        title: 'Hoàn Tất Import Lịch Sử Kiểm Kê!',
+                        html: htmlResult,
+                        width: '650px',
+                        confirmButtonText: 'Đóng',
+                        showDenyButton: errorDetails.length > 0,
+                        denyButtonText: 'Tải File Log Lỗi (.txt)',
+                        denyButtonColor: '#d33'
+                    }).then((res) => {
+                        if (res.isDenied) {
+                            const errorContent = `=== BÁO CÁO LỖI IMPORT LỊCH SỬ KIỂM KÊ (${new Date().toLocaleString('vi-VN')}) ===\nĐợt kiểm kê: ${currentDotName}\nTổng số lỗi: ${errorDetails.length}\n\n` + errorDetails.join('\n');
+                            const blob = new Blob([errorContent], { type: 'text/plain;charset=utf-8' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `Log_Loi_Import_KiemKe_${Date.now()}.txt`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            URL.revokeObjectURL(url);
+                        }
+                    });
+
+                } catch (err) {
+                    console.error('Lỗi đọc file Excel lịch sử:', err);
+                    Swal.fire('Lỗi', 'Không thể đọc cấu trúc file Excel này!', 'error');
+                    e.target.value = '';
                 }
             };
             reader.readAsArrayBuffer(file);
