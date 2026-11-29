@@ -4616,9 +4616,20 @@ const auditLogTable = $('#auditLogDataTable').DataTable({
             XLSX.writeFile(wb, "Template_LichSu_KiemKe.xlsx");
         }
         // 1. Xóa theo các dòng đang hiển thị trên màn hình / DataTable
-async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
-    // Helper cập nhật nội dung Modal đang xóa (giống ảnh mẫu)
+async function deleteDisplayedHistory(currentUser = null) {
+    const resolvedUser =
+        currentUser ||
+        window.currentUser ||
+        (typeof currentUserName !== 'undefined' && currentUserName) ||
+        'Hệ thống';
+
+    const baseApiUrl =
+        (typeof API_URL !== 'undefined' && API_URL) ||
+        window.API_URL ||
+        '';
+
     const openDeletingModal = (titleText, subText) => {
+        if (typeof Swal === 'undefined') return;
         Swal.fire({
             title: titleText || 'Đang xóa dữ liệu kiểm kê...',
             html: subText || 'Vui lòng chờ trong giây lát...',
@@ -4632,17 +4643,52 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
     };
 
     const updateDeleteModal = (titleText, subText) => {
+        if (typeof Swal === 'undefined') return;
         const titleEl = Swal.getTitle();
         const htmlContainer = Swal.getHtmlContainer();
         if (titleEl && titleText) titleEl.textContent = titleText;
         if (htmlContainer && subText) htmlContainer.innerHTML = subText;
     };
 
-    const reloadTableSafe = () => {
-        if (typeof reloadHistoryTable === 'function') {
-            reloadHistoryTable();
-        } else if (window.$ && $.fn && $.fn.DataTable && $.fn.DataTable.isDataTable('#tblHistory')) {
-            $('#tblHistory').DataTable().ajax.reload(null, false);
+    const refreshHistoryTableOnly = () => {
+        // 1. Ưu tiên hàm riêng chỉ tải/vẽ lại bảng lịch sử kiểm kê nếu có
+        const customReloadFns = [
+            'renderHistoryTable',
+            'loadHistoryTable',
+            'reloadHistoryTable',
+            'loadHistoryData',
+            'fetchHistory',
+            'LoadLichSuKiemKe'
+        ];
+        for (const fnName of customReloadFns) {
+            if (typeof window[fnName] === 'function') {
+                window[fnName]();
+                return;
+            }
+        }
+
+        // 2. Nếu dùng DataTables: chỉ reload dữ liệu bảng, giữ nguyên trang hiện tại
+        if (window.$ && $.fn && $.fn.DataTable) {
+            const tableSelectors = ['#tblHistory', '#lichSuTable', '#tblAuditHistory'];
+            for (const sel of tableSelectors) {
+                if ($.fn.DataTable.isDataTable(sel)) {
+                    const dt = $(sel).DataTable();
+                    if (dt.ajax && typeof dt.ajax.reload === 'function') {
+                        dt.ajax.reload(null, false);
+                    } else {
+                        dt.draw(false);
+                    }
+                    return;
+                }
+            }
+        }
+
+        // 3. Dự phòng kích hoạt nút làm mới/lọc bảng nếu có
+        const btnReload = document.querySelector(
+            '#btnRefreshHistory, #btnFilterHistory, [data-action="refresh-history"]'
+        );
+        if (btnReload && typeof btnReload.click === 'function') {
+            btnReload.click();
         }
     };
 
@@ -4650,7 +4696,9 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
     const displayedIds = [];
 
     document.querySelectorAll('#tblHistory tbody tr, #lichSuTable tbody tr, table tbody tr').forEach(tr => {
+        // Bỏ qua dòng trống của DataTables hoặc dòng đang ẩn
         if (tr.querySelector('td.dataTables_empty')) return;
+        if (tr.offsetParent === null && window.getComputedStyle(tr).display === 'none') return;
 
         const tableEl = tr.closest('table');
         const headerText = (tableEl?.querySelector('thead')?.innerText || '').toLowerCase();
@@ -4670,6 +4718,8 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
             tr.dataset?.historyId,
             tr.querySelector('[data-id]')?.getAttribute('data-id'),
             tr.querySelector('[data-history-id]')?.getAttribute('data-history-id'),
+            tr.querySelector('input[type="checkbox"][data-id]')?.getAttribute('data-id'),
+            tr.querySelector('input[type="checkbox"]')?.value,
             tr.querySelector('button[onclick*="delete"], button[onclick*="Delete"], a[onclick*="delete"]')?.getAttribute('onclick')
         ];
 
@@ -4691,14 +4741,15 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
         }
     });
 
-    // Dự phòng lấy từ DataTable nếu DOM chưa gắn data-id
+    // Dự phòng lấy ID từ DataTable trang hiện tại nếu DOM không gắn data-id
     if (displayedIds.length === 0 && window.$ && $.fn && $.fn.DataTable) {
         try {
-            const dtInstance = $.fn.DataTable.isDataTable('#tblHistory')
-                ? $('#tblHistory').DataTable()
-                : null;
+            const dtSelectors = ['#tblHistory', '#lichSuTable', '#tblAuditHistory'];
+            for (const sel of dtSelectors) {
+                if (!$.fn.DataTable.isDataTable(sel)) continue;
+                const dtInstance = $(sel).DataTable();
+                if (!dtInstance || typeof dtInstance.rows !== 'function') continue;
 
-            if (dtInstance && typeof dtInstance.rows === 'function') {
                 const rowsData = dtInstance.rows({ page: 'current' }).data();
                 if (Array.isArray(rowsData)) {
                     rowsData.forEach(d => {
@@ -4715,6 +4766,8 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
                         }
                     });
                 }
+
+                if (displayedIds.length > 0) break;
             }
         } catch (dtErr) {
             console.warn('Không thể đọc ID từ DataTable:', dtErr);
@@ -4724,23 +4777,31 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
     const uniqueIds = [...new Set(displayedIds.filter(n => Number.isInteger(n) && n > 0))];
 
     if (uniqueIds.length === 0) {
-        Swal.fire('Thông báo', 'Không có dòng lịch sử kiểm kê nào đang hiển thị để xóa.', 'info');
+        if (typeof Swal !== 'undefined') {
+            Swal.fire('Thông báo', 'Không có dòng lịch sử kiểm kê nào đang hiển thị để xóa.', 'info');
+        } else {
+            alert('Không có dòng lịch sử kiểm kê nào đang hiển thị để xóa.');
+        }
         return;
     }
 
     // 2. Hỏi xác nhận trước khi xóa
-    const confirmRes = await Swal.fire({
-        title: 'Xác nhận xóa theo màn hình hiển thị?',
-        html: `Bạn sắp xóa <strong>${uniqueIds.length}</strong> bản ghi kiểm kê đang hiển thị trên màn hình.<br><span class="text-danger small">Hành động này sẽ ghi nhật ký xóa và không thể hoàn tác!</span>`,
-        icon: 'warning',
-        showCancelButton: true,
-        confirmButtonColor: '#dc3545',
-        cancelButtonColor: '#6c757d',
-        confirmButtonText: 'Đồng ý xóa',
-        cancelButtonText: 'Hủy'
-    });
+    if (typeof Swal !== 'undefined') {
+        const confirmRes = await Swal.fire({
+            title: 'Xác nhận xóa theo màn hình hiển thị?',
+            html: `Bạn sắp xóa <strong>${uniqueIds.length}</strong> bản ghi kiểm kê đang hiển thị trên màn hình.<br><span class="text-danger small">Hành động này sẽ ghi nhật ký xóa và không thể hoàn tác!</span>`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonColor: '#dc3545',
+            cancelButtonColor: '#6c757d',
+            confirmButtonText: 'Đồng ý xóa',
+            cancelButtonText: 'Hủy'
+        });
 
-    if (!confirmRes.isConfirmed) return;
+        if (!confirmRes.isConfirmed) return;
+    } else if (!confirm(`Bạn chắc chắn muốn xóa ${uniqueIds.length} bản ghi đang hiển thị?`)) {
+        return;
+    }
 
     // 3. Mở màn hình đang xóa & cập nhật tiến trình từng dòng
     openDeletingModal(
@@ -4754,27 +4815,45 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
                 'Đang xóa dữ liệu kiểm kê...',
                 `Đang xử lý xóa dòng <strong>${i + 1} / ${uniqueIds.length}</strong> (ID: #${uniqueIds[i]})...`
             );
-            await new Promise(r => setTimeout(r, 60));
+            await new Promise(resolve => setTimeout(resolve, 60));
         }
 
-        const resp = await fetch(`${API_URL}?action=delete_history_batch`, {
+        const endpoint = `${baseApiUrl}?action=delete_history_batch`;
+        const resp = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids: uniqueIds, currentUser })
+            body: JSON.stringify({
+                ids: uniqueIds,
+                currentUser: resolvedUser
+            })
         });
+
         const data = await resp.json();
 
-        Swal.close();
+        if (typeof Swal !== 'undefined') {
+            Swal.close();
+        }
 
-        if (data.success) {
-            await Swal.fire('Thành công', data.message, 'success');
-            reloadTableSafe();
+        if (resp.ok && data && data.success) {
+            if (typeof Swal !== 'undefined') {
+                await Swal.fire('Thành công', data.message || `Đã xóa ${uniqueIds.length} bản ghi.`, 'success');
+            }
+            refreshHistoryTableOnly();
         } else {
-            Swal.fire('Lỗi', data.error || 'Không thể xóa dữ liệu!', 'error');
+            const errMsg = (data && data.error) || 'Không thể xóa dữ liệu!';
+            if (typeof Swal !== 'undefined') {
+                Swal.fire('Lỗi', errMsg, 'error');
+            } else {
+                alert(errMsg);
+            }
         }
     } catch (err) {
-        Swal.close();
-        Swal.fire('Lỗi', 'Không thể kết nối tới máy chủ để xóa dữ liệu!', 'error');
+        if (typeof Swal !== 'undefined') {
+            Swal.close();
+            Swal.fire('Lỗi', 'Không thể kết nối tới máy chủ để xóa dữ liệu!', 'error');
+        } else {
+            alert('Không thể kết nối tới máy chủ để xóa dữ liệu!');
+        }
     }
 }
 // 2. Xóa toàn bộ dữ liệu kiểm kê (hỏi xác nhận 2 bước / nhập từ khóa an toàn)
