@@ -303,12 +303,24 @@
         </div>
 
         <div class="card shadow-sm">
-            <div class="card-header bg-info text-white d-flex justify-content-between align-items-center py-3">
+           <div class="card-header bg-info text-white d-flex justify-content-between align-items-center py-3 flex-wrap gap-2">
                 <h5 class="mb-0">
                     <i class="fa-solid fa-clock-rotate-left me-2"></i> 3. Lịch Sử Đã Kiểm Kê
                 </h5>
-                <div class="d-flex align-items-center">
-                    <button class="btn btn-success btn-sm fw-semibold me-2" onclick="exportExcelReport()">
+                <div class="d-flex align-items-center flex-wrap gap-2">
+                    <!-- Nút Import Excel Lịch Sử Kiểm Kê -->
+                    <label for="historyExcelFile" class="btn btn-light btn-sm text-info fw-bold mb-0 cursor-pointer shadow-sm">
+                        <i class="fa-solid fa-file-import me-1"></i> Import Excel
+                    </label>
+                    <input type="file" id="historyExcelFile" accept=".xlsx, .xls, .csv" class="d-none" onchange="importHistoryExcelData(event)">
+                    
+                    <!-- Nút Tải File Mẫu Lịch Sử Kiểm Kê -->
+                    <button type="button" class="btn btn-light btn-sm text-info fw-bold mb-0 shadow-sm" onclick="downloadHistoryTemplate()">
+                        <i class="fa-solid fa-download me-1"></i> File mẫu
+                    </button>
+
+                    <!-- Các nút cũ giữ nguyên -->
+                    <button class="btn btn-success btn-sm fw-semibold" onclick="exportExcelReport()">
                         <i class="fa-solid fa-file-excel me-1"></i> Xuất báo cáo
                     </button>
                     <button class="btn btn-light btn-sm fw-semibold" onclick="refreshData()">
