@@ -120,7 +120,7 @@ module.exports = async (req, res) => {
 
         connection = await mysql.createConnection(dbConfig);
         // ACTION: GET_ASSET_LOGS (LẤY VÀ GIẢI MÃ CÁC BẢN GHI LOG TÁC ĐỘNG)
-if (action === 'get_asset_logs') {
+        if (action === 'get_asset_logs') {
     try {
         const rawTsId = (req.body && req.body.ts_id) || req.query.ts_id || '';
 
