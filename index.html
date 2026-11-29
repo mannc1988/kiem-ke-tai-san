@@ -4617,24 +4617,57 @@ const auditLogTable = $('#auditLogDataTable').DataTable({
         }
         // 1. Xóa theo các dòng đang hiển thị trên màn hình / DataTable
 async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
-    // Lấy danh sách ID từ các dòng đang hiển thị trên bảng (hoặc từ DataTable)
     const displayedIds = [];
-    document.querySelectorAll('#tblHistory tbody tr[data-id], #tblHistory tbody tr').forEach(tr => {
-        const rowId = tr.getAttribute('data-id') || tr.dataset.id;
-        if (rowId && !Number.isNaN(Number(rowId))) {
-            displayedIds.push(Number(rowId));
+
+    // 1. Quét trên các dòng <tr> và các phần tử con có data-id / data-history-id trên trang
+    document.querySelectorAll('table tbody tr').forEach(tr => {
+        // Bỏ qua dòng empty của DataTables ("No matching records found" / "Không có dữ liệu")
+        if (tr.querySelector('td.dataTables_empty')) return;
+
+        const candidates = [
+            tr.getAttribute('data-id'),
+            tr.getAttribute('data-history-id'),
+            tr.dataset?.id,
+            tr.dataset?.historyId,
+            tr.querySelector('[data-id]')?.getAttribute('data-id'),
+            tr.querySelector('[data-history-id]')?.getAttribute('data-history-id'),
+            tr.querySelector('input[type="checkbox"]')?.value
+        ];
+
+        for (const val of candidates) {
+            if (val !== undefined && val !== null && String(val).trim() !== '' && !Number.isNaN(Number(val))) {
+                displayedIds.push(Number(val));
+                break;
+            }
         }
     });
 
-    // Nếu dùng DataTables server-side / client-side, có thể lấy từ rows({ page: 'current' })
-    if (displayedIds.length === 0 && window.$ && $.fn.DataTable && $.fn.DataTable.isDataTable('#tblHistory')) {
-        const dt = $('#tblHistory').DataTable();
-        dt.rows({ page: 'current' }).data().each(d => {
-            if (d && d.id) displayedIds.push(Number(d.id));
+    // 2. Nếu chưa lấy được từ DOM, lấy trực tiếp từ DataTables đang hiển thị (trang hiện tại / sau filter)
+    if (displayedIds.length === 0 && window.$ && $.fn.DataTable) {
+        $.fn.dataTable.tables({ visible: true, api: true }).every(function () {
+            const dt = this;
+            // Kiểm tra xem có phải bảng lịch sử kiểm kê không
+            const headersText = $(dt.table().header()).text().toLowerCase();
+            if (headersText.includes('mã tài sản') || headersText.includes('kiểm kê')) {
+                dt.rows({ page: 'current' }).data().each(d => {
+                    if (!d) return;
+                    if (Array.isArray(d)) {
+                        // Trường hợp mảng: thử tìm số nguyên dương ở các cột đầu/cuối nếu cần
+                        const possibleId = d.find(item => typeof item === 'number' || (/^\d+$/.test(String(item || '').trim()) && Number(item) > 0));
+                        if (possibleId) displayedIds.push(Number(possibleId));
+                    } else if (typeof d === 'object') {
+                        const rawId = d.id ?? d.historyId ?? d.HistoryId ?? d.ID;
+                        if (rawId !== undefined && rawId !== null && !Number.isNaN(Number(rawId))) {
+                            displayedIds.push(Number(rawId));
+                        }
+                    }
+                });
+            }
         });
     }
 
-    const uniqueIds = [...new Set(displayedIds)];
+    const uniqueIds = [...new Set(displayedIds.filter(n => Number.isInteger(n) && n > 0))];
+
     if (uniqueIds.length === 0) {
         Swal.fire('Thông báo', 'Không có dòng lịch sử kiểm kê nào đang hiển thị để xóa.', 'info');
         return;
@@ -4663,11 +4696,13 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
     if (data.success) {
         Swal.fire('Thành công', data.message, 'success');
         if (typeof reloadHistoryTable === 'function') reloadHistoryTable();
+        else if (window.$ && $.fn.DataTable) {
+            $.fn.dataTable.tables({ api: true }).ajax?.reload(null, false);
+        }
     } else {
         Swal.fire('Lỗi', data.error || 'Không thể xóa dữ liệu!', 'error');
     }
 }
-
 // 2. Xóa toàn bộ dữ liệu kiểm kê (hỏi xác nhận 2 bước / nhập từ khóa an toàn)
 async function deleteAllHistory(currentUser = 'Hệ thống') {
     const firstConfirm = await Swal.fire({
