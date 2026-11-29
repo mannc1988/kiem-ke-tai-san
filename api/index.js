@@ -123,7 +123,7 @@ module.exports = async (req, res) => {
 if (action === 'get_asset_logs') {
     try {
         const rawTsId = (req.body && req.body.ts_id) || req.query.ts_id || '';
-        
+
         // 1. Tháo mã hóa / Chuẩn hóa mã tài sản nếu người dùng truyền lên
         let targetTsId = '';
         if (rawTsId && rawTsId.toString().trim() !== '') {
@@ -131,36 +131,75 @@ if (action === 'get_asset_logs') {
             targetTsId = (decSearch || rawTsId).toString().trim().toLowerCase();
         }
 
-        // 2. Lấy toàn bộ nhật ký tác động từ bảng asset_audit_logs (Mới nhất lên đầu)
+        // Helper chuyển đổi nhiều định dạng thời gian về timestamp (ms) để sắp xếp chính xác
+        const parseLogTimestamp = (dateVal) => {
+            if (!dateVal) return 0;
+            const str = String(dateVal).trim();
+            if (!str) return 0;
+
+            // Thử parse trực tiếp (ISO string, Date string, SQL datetime)
+            const directTime = Date.parse(str);
+            if (!Number.isNaN(directTime)) return directTime;
+
+            // Hỗ trợ định dạng "HH:mm:ss dd/MM/yyyy" hoặc "HH:mm:ss, dd/MM/yyyy" hoặc "dd/MM/yyyy, HH:mm:ss"
+            const matchTimeDate = str.match(/^(\d{1,2}:\d{2}(?::\d{2})?),?\s+(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            if (matchTimeDate) {
+                const [, timePart, day, month, year] = matchTimeDate;
+                const [hh = '00', mm = '00', ss = '00'] = timePart.split(':');
+                const d = new Date(
+                    Number(year),
+                    Number(month) - 1,
+                    Number(day),
+                    Number(hh),
+                    Number(mm),
+                    Number(ss)
+                );
+                if (!Number.isNaN(d.getTime())) return d.getTime();
+            }
+
+            const matchDateTime = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?)$/);
+            if (matchDateTime) {
+                const [, day, month, year, timePart] = matchDateTime;
+                const [hh = '00', mm = '00', ss = '00'] = timePart.split(':');
+                const d = new Date(
+                    Number(year),
+                    Number(month) - 1,
+                    Number(day),
+                    Number(hh),
+                    Number(mm),
+                    Number(ss)
+                );
+                if (!Number.isNaN(d.getTime())) return d.getTime();
+            }
+
+            return 0;
+        };
+
+        // 2. Lấy dữ liệu từ bảng asset_audit_logs
         const sql = 'SELECT * FROM asset_audit_logs ORDER BY id DESC';
         const [rows] = await connection.execute(sql);
 
         const logs = [];
         for (const item of rows) {
             try {
-                // Giải mã cột ts_id
                 const decTsId = (typeof decryptData === 'function' ? decryptData(item.ts_id) : item.ts_id) || item.ts_id || '';
                 const cleanTsId = decTsId.toString().trim();
 
-                // Nếu có filter targetTsId mà không khớp mã -> Bỏ qua dòng này
                 if (targetTsId && cleanTsId.toLowerCase() !== targetTsId) {
                     continue;
                 }
 
-                // 解码 các trường thông tin TEXT
                 const decActionType = (typeof decryptData === 'function' ? decryptData(item.action_type) : item.action_type) || item.action_type || '';
                 const decPerformedBy = (typeof decryptData === 'function' ? decryptData(item.performed_by) : item.performed_by) || item.performed_by || 'Hệ thống';
                 const decNote = (typeof decryptData === 'function' ? decryptData(item.note) : item.note) || item.note || '';
                 const decCreatedAt = (typeof decryptData === 'function' ? decryptData(item.created_at) : item.created_at) || item.created_at || '';
 
-                // 解码 chuỗi JSON dữ liệu Cũ (old_data) và Mới (new_data)
                 const decOldDataStr = typeof decryptData === 'function' ? decryptData(item.old_data) : item.old_data;
                 const decNewDataStr = typeof decryptData === 'function' ? decryptData(item.new_data) : item.new_data;
 
                 let parsedOldData = null;
                 let parsedNewData = null;
 
-                // Parse JSON an toàn cho old_data
                 if (decOldDataStr) {
                     try {
                         parsedOldData = typeof decOldDataStr === 'object' ? decOldDataStr : JSON.parse(decOldDataStr);
@@ -169,7 +208,6 @@ if (action === 'get_asset_logs') {
                     }
                 }
 
-                // Parse JSON an toàn cho new_data
                 if (decNewDataStr) {
                     try {
                         parsedNewData = typeof decNewDataStr === 'object' ? decNewDataStr : JSON.parse(decNewDataStr);
@@ -179,32 +217,41 @@ if (action === 'get_asset_logs') {
                 }
 
                 logs.push({
-                    id: item.id, // INT Khóa chính giữ nguyên
+                    id: item.id,
                     ts_id: cleanTsId,
                     action_type: decActionType,
                     performed_by: decPerformedBy,
                     old_data: parsedOldData,
                     new_data: parsedNewData,
                     note: decNote,
-                    created_at: decCreatedAt
+                    created_at: decCreatedAt,
+                    _sortTime: parseLogTimestamp(decCreatedAt)
                 });
-
             } catch (lineErr) {
                 console.error(`Lỗi giải mã dòng log ID ${item.id}:`, lineErr);
             }
         }
 
-        return res.status(200).json({ 
-            success: true, 
-            total: logs.length,
-            data: logs 
+        // 3. Sắp xếp theo thời gian mới nhất lên đầu (nếu cùng mốc thời gian thì ưu tiên id lớn hơn)
+        logs.sort((a, b) => {
+            if (b._sortTime !== a._sortTime) {
+                return b._sortTime - a._sortTime;
+            }
+            return Number(b.id || 0) - Number(a.id || 0);
         });
 
+        const cleanLogs = logs.map(({ _sortTime, ...rest }) => rest);
+
+        return res.status(200).json({
+            success: true,
+            total: cleanLogs.length,
+            data: cleanLogs
+        });
     } catch (err) {
         console.error('Lỗi API get_asset_logs:', err);
-        return res.status(500).json({ 
-            success: false, 
-            error: err.message || 'Lỗi máy chủ khi lấy nhật ký tác động!' 
+        return res.status(500).json({
+            success: false,
+            error: err.message || 'Lỗi máy chủ khi lấy nhật ký tác động!'
         });
     }
 }
