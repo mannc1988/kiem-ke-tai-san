@@ -311,9 +311,6 @@
                     <button type="button" id="btnDeleteDisplayedHistory" class="btn btn-outline-danger btn-sm"><i class="fas fa-filter me-1">
                     </i> Xóa theo màn hình hiển thị
                     </button>
-                    <button type="button" id="btnDeleteAllHistory" class="btn btn-danger btn-sm">
-                        <i class="fas fa-trash-alt me-1"></i> Xóa ALL dữ liệu kiểm kê
-                    </button>
                     <!-- Nút Import Excel Lịch Sử Kiểm Kê -->
                     <label for="historyExcelFile" class="btn btn-light btn-sm text-info fw-bold mb-0 cursor-pointer shadow-sm">
                         <i class="fa-solid fa-file-import me-1"></i> Import Excel
@@ -4815,52 +4812,6 @@ async function deleteDisplayedHistory(currentUser = null) {
         }
     }
 }
-// 2. Xóa toàn bộ dữ liệu kiểm kê (hỏi xác nhận 2 bước / nhập từ khóa an toàn)
-async function deleteAllHistory(currentUser = 'Hệ thống') {
-    const firstConfirm = await Swal.fire({
-        title: 'CẢNH BÁO: Xóa ALL dữ liệu kiểm kê?',
-        html: `Toàn bộ lịch sử kiểm kê trong hệ thống sẽ bị xóa vĩnh viễn.<br>Vui lòng nhập <strong>XOA TAT CA</strong> để xác nhận:`,
-        icon: 'warning',
-        input: 'text',
-        inputPlaceholder: 'Nhập: XOA TAT CA',
-        showCancelButton: true,
-        confirmButtonColor: '#dc3545',
-        cancelButtonColor: '#6c757d',
-        confirmButtonText: 'Xóa toàn bộ',
-        cancelButtonText: 'Hủy',
-        preConfirm: (val) => {
-            if ((val || '').trim() !== 'XOA TAT CA') {
-                Swal.showValidationMessage('Bạn cần nhập chính xác: XOA TAT CA');
-                return false;
-            }
-            return (val || '').trim();
-        }
-    });
-
-    if (!firstConfirm.isConfirmed) return;
-
-    const resp = await fetch(`${API_URL}?action=delete_all_history`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentUser, confirmText: firstConfirm.value })
-    });
-    const data = await resp.json();
-
-    if (data.success) {
-        Swal.fire('Đã xóa toàn bộ', data.message, 'success');
-        if (typeof reloadHistoryTable === 'function') reloadHistoryTable();
-    } else {
-        Swal.fire('Lỗi', data.error || 'Không thể xóa toàn bộ dữ liệu!', 'error');
-    }
-}
-
-document.getElementById('btnDeleteDisplayedHistory')?.addEventListener('click', () => {
-    deleteDisplayedHistory(window.currentUser || 'Hệ thống');
-});
-
-document.getElementById('btnDeleteAllHistory')?.addEventListener('click', () => {
-    deleteAllHistory(window.currentUser || 'Hệ thống');
-});
         // ==========================================
         // 2. IMPORT DỮ LIỆU EXCEL VÀO LỊCH SỬ KIỂM KÊ
         // ==========================================
