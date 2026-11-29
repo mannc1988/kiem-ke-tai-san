@@ -4625,11 +4625,11 @@ async function deleteDisplayedHistory(currentUser = null) {
         window.API_URL ||
         '';
 
-    const openDeletingModal = (titleText, subText) => {
+    const openBatchDeletingModal = (titleText, subText) => {
         if (typeof Swal === 'undefined') return;
         Swal.fire({
-            title: titleText || 'Đang xóa dữ liệu kiểm kê...',
-            html: subText || 'Vui lòng chờ trong giây lát...',
+            title: titleText || 'Đang xóa dữ liệu kiểm kê theo lô...',
+            html: subText || 'Vui lòng chờ hệ thống xử lý lô dữ liệu...',
             allowOutsideClick: false,
             allowEscapeKey: false,
             showConfirmButton: false,
@@ -4639,7 +4639,7 @@ async function deleteDisplayedHistory(currentUser = null) {
         });
     };
 
-    const updateDeleteModal = (titleText, subText) => {
+    const updateBatchDeletingModal = (titleText, subText) => {
         if (typeof Swal === 'undefined') return;
         const titleEl = Swal.getTitle();
         const htmlContainer = Swal.getHtmlContainer();
@@ -4739,38 +4739,35 @@ async function deleteDisplayedHistory(currentUser = null) {
         return;
     }
 
-    // 2. Hỏi xác nhận trước khi xóa
+    // 2. Hỏi xác nhận xóa theo lô trước khi thực thi
     if (typeof Swal !== 'undefined') {
         const confirmRes = await Swal.fire({
-            title: 'Xác nhận xóa theo màn hình hiển thị?',
-            html: `Bạn sắp xóa <strong>${uniqueIds.length}</strong> bản ghi kiểm kê đang hiển thị trên màn hình.<br><span class="text-danger small">Hành động này sẽ ghi nhật ký xóa và không thể hoàn tác!</span>`,
+            title: 'Xác nhận xóa theo lô (màn hình hiển thị)?',
+            html: `Hệ thống sẽ xóa theo lô <strong>${uniqueIds.length}</strong> bản ghi kiểm kê đang hiển thị.<br><span class="text-danger small">Hành động này sẽ ghi nhật ký xóa và không thể hoàn tác!</span>`,
             icon: 'warning',
             showCancelButton: true,
             confirmButtonColor: '#dc3545',
             cancelButtonColor: '#6c757d',
-            confirmButtonText: 'Đồng ý xóa',
+            confirmButtonText: `Xóa lô (${uniqueIds.length} dòng)`,
             cancelButtonText: 'Hủy'
         });
 
         if (!confirmRes.isConfirmed) return;
-    } else if (!confirm(`Bạn chắc chắn muốn xóa ${uniqueIds.length} bản ghi đang hiển thị?`)) {
+    } else if (!confirm(`Xác nhận xóa theo lô ${uniqueIds.length} bản ghi đang hiển thị?`)) {
         return;
     }
 
-    // 3. Mở màn hình đang xóa & cập nhật tiến trình từng dòng
-    openDeletingModal(
-        'Đang xóa dữ liệu kiểm kê...',
-        `Đang chuẩn bị xóa <strong>1 / ${uniqueIds.length}</strong> bản ghi đang hiển thị...`
+    // 3. Mở màn hình đang xóa theo lô
+    openBatchDeletingModal(
+        'Đang xóa dữ liệu kiểm kê theo lô...',
+        `Đang đóng gói lô gồm <strong>${uniqueIds.length}</strong> bản ghi đang hiển thị...`
     );
 
     try {
-        for (let i = 0; i < uniqueIds.length; i++) {
-            updateDeleteModal(
-                'Đang xóa dữ liệu kiểm kê...',
-                `Đang xử lý xóa dòng <strong>${i + 1} / ${uniqueIds.length}</strong> (ID: #${uniqueIds[i]})...`
-            );
-            await new Promise(resolve => setTimeout(resolve, 60));
-        }
+        updateBatchDeletingModal(
+            'Đang xóa dữ liệu kiểm kê theo lô...',
+            `Đang gửi lô <strong>${uniqueIds.length}</strong> bản ghi lên máy chủ để xóa...`
+        );
 
         const endpoint = `${baseApiUrl}?action=delete_history_batch`;
         const resp = await fetch(endpoint, {
@@ -4789,16 +4786,21 @@ async function deleteDisplayedHistory(currentUser = null) {
         }
 
         if (resp.ok && data && data.success) {
+            const deletedTotal = data.deletedCount ?? uniqueIds.length;
             if (typeof Swal !== 'undefined') {
-                await Swal.fire('Thành công', data.message || `Đã xóa ${uniqueIds.length} bản ghi.`, 'success');
+                await Swal.fire(
+                    'Xóa lô thành công',
+                    data.message || `Đã xóa theo lô <strong>${deletedTotal}</strong> bản ghi kiểm kê.`,
+                    'success'
+                );
             }
             if (typeof refreshHistoryData === 'function') {
                 refreshHistoryData();
             }
         } else {
-            const errMsg = (data && data.error) || 'Không thể xóa dữ liệu!';
+            const errMsg = (data && data.error) || 'Không thể xóa lô dữ liệu kiểm kê!';
             if (typeof Swal !== 'undefined') {
-                Swal.fire('Lỗi', errMsg, 'error');
+                Swal.fire('Lỗi xóa lô', errMsg, 'error');
             } else {
                 alert(errMsg);
             }
@@ -4806,9 +4808,9 @@ async function deleteDisplayedHistory(currentUser = null) {
     } catch (err) {
         if (typeof Swal !== 'undefined') {
             Swal.close();
-            Swal.fire('Lỗi', 'Không thể kết nối tới máy chủ để xóa dữ liệu!', 'error');
+            Swal.fire('Lỗi kết nối', 'Không thể kết nối tới máy chủ để thực hiện xóa lô!', 'error');
         } else {
-            alert('Không thể kết nối tới máy chủ để xóa dữ liệu!');
+            alert('Không thể kết nối tới máy chủ để thực hiện xóa lô!');
         }
     }
 }
