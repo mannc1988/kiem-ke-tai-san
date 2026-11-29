@@ -4650,53 +4650,10 @@ async function deleteDisplayedHistory(currentUser = null) {
         if (htmlContainer && subText) htmlContainer.innerHTML = subText;
     };
 
-    const refreshHistoryTableOnly = () => {
-        // 1. Ưu tiên hàm riêng chỉ tải/vẽ lại bảng lịch sử kiểm kê nếu có
-        const customReloadFns = [
-            'renderHistoryTable',
-            'loadHistoryTable',
-            'reloadHistoryTable',
-            'loadHistoryData',
-            'fetchHistory',
-            'LoadLichSuKiemKe'
-        ];
-        for (const fnName of customReloadFns) {
-            if (typeof window[fnName] === 'function') {
-                window[fnName]();
-                return;
-            }
-        }
-
-        // 2. Nếu dùng DataTables: chỉ reload dữ liệu bảng, giữ nguyên trang hiện tại
-        if (window.$ && $.fn && $.fn.DataTable) {
-            const tableSelectors = ['#tblHistory', '#lichSuTable', '#tblAuditHistory'];
-            for (const sel of tableSelectors) {
-                if ($.fn.DataTable.isDataTable(sel)) {
-                    const dt = $(sel).DataTable();
-                    if (dt.ajax && typeof dt.ajax.reload === 'function') {
-                        dt.ajax.reload(null, false);
-                    } else {
-                        dt.draw(false);
-                    }
-                    return;
-                }
-            }
-        }
-
-        // 3. Dự phòng kích hoạt nút làm mới/lọc bảng nếu có
-        const btnReload = document.querySelector(
-            '#btnRefreshHistory, #btnFilterHistory, [data-action="refresh-history"]'
-        );
-        if (btnReload && typeof btnReload.click === 'function') {
-            btnReload.click();
-        }
-    };
-
     // 1. Lấy danh sách ID các dòng đang hiển thị trên màn hình
     const displayedIds = [];
 
     document.querySelectorAll('#tblHistory tbody tr, #lichSuTable tbody tr, table tbody tr').forEach(tr => {
-        // Bỏ qua dòng trống của DataTables hoặc dòng đang ẩn
         if (tr.querySelector('td.dataTables_empty')) return;
         if (tr.offsetParent === null && window.getComputedStyle(tr).display === 'none') return;
 
@@ -4838,7 +4795,9 @@ async function deleteDisplayedHistory(currentUser = null) {
             if (typeof Swal !== 'undefined') {
                 await Swal.fire('Thành công', data.message || `Đã xóa ${uniqueIds.length} bản ghi.`, 'success');
             }
-            refreshHistoryTableOnly();
+            if (typeof refreshHistoryData === 'function') {
+                refreshHistoryData();
+            }
         } else {
             const errMsg = (data && data.error) || 'Không thể xóa dữ liệu!';
             if (typeof Swal !== 'undefined') {
