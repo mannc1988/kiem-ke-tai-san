@@ -1745,49 +1745,6 @@ if (action === 'server_history2') {
                 message: `Đã xóa ${delResult.affectedRows} bản ghi kiểm kê đang hiển thị!`
             });
         }
-
-        // 7.3. XÓA TOÀN BỘ DỮ LIỆU LỊCH SỬ KIỂM KÊ (LOG: DELETE)
-        if (action === 'delete_all_history' && req.method === 'POST') {
-            const { currentUser, confirmText } = req.body;
-
-            // Bảo vệ lớp xác nhận phía server
-            if (confirmText !== 'XOA TAT CA') {
-                return res.status(400).json({
-                    success: false,
-                    error: 'Vui lòng nhập chính xác cụm từ "XOA TAT CA" để xác nhận xóa toàn bộ!'
-                });
-            }
-
-            const [allHistoryRows] = await connection.execute('SELECT * FROM lich_su_kk ORDER BY id DESC');
-
-            if (allHistoryRows.length === 0) {
-                return res.json({
-                    success: true,
-                    deletedCount: 0,
-                    message: 'Hiện không có dữ liệu lịch sử kiểm kê nào trong hệ thống.'
-                });
-            }
-
-            const [delResult] = await connection.execute('DELETE FROM lich_su_kk');
-
-            for (const row of allHistoryRows) {
-                const oldRowPlain = decryptObjectFields(row);
-                await logAssetAction(connection, {
-                    ts_id: (oldRowPlain && oldRowPlain.tsId) || 'UNKNOWN',
-                    action_type: 'DELETE',
-                    performed_by: currentUser || 'Hệ thống',
-                    old_data: oldRowPlain,
-                    new_data: null,
-                    note: `Xóa toàn bộ dữ liệu kiểm kê (xóa bản ghi ID: ${row.id})`
-                });
-            }
-
-            return res.json({
-                success: true,
-                deletedCount: delResult.affectedRows,
-                message: `Đã xóa toàn bộ ${delResult.affectedRows} bản ghi lịch sử kiểm kê!`
-            });
-        }
         // 8. UPLOAD MỌI LOẠI FILE QUA GOOGLE APPS SCRIPT WEB APP
         if (action === 'upload_drive' && req.method === 'POST') {
             const { fileName, fileData, mimeType } = req.body;
