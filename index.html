@@ -4619,10 +4619,17 @@ const auditLogTable = $('#auditLogDataTable').DataTable({
 async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
     const displayedIds = [];
 
-    // 1. Quét trên các dòng <tr> và các phần tử con có data-id / data-history-id trên trang
-    document.querySelectorAll('table tbody tr').forEach(tr => {
-        // Bỏ qua dòng empty của DataTables ("No matching records found" / "Không có dữ liệu")
+    // 1. Ưu tiên lấy trực tiếp từ các dòng <tr> đang hiển thị trên bảng lịch sử kiểm kê
+    document.querySelectorAll('#tblHistory tbody tr, #lichSuTable tbody tr, table tbody tr').forEach(tr => {
+        // Bỏ qua dòng trống của DataTables
         if (tr.querySelector('td.dataTables_empty')) return;
+
+        // Bỏ qua nếu dòng không nằm trong khu vực lịch sử kiểm kê (ví dụ lỡ có bảng danh mục tài sản khác)
+        const tableEl = tr.closest('table');
+        const headerText = (tableEl?.querySelector('thead')?.innerText || '').toLowerCase();
+        if (headerText && !headerText.includes('mã tài sản') && !headerText.includes('kiểm kê') && !headerText.includes('đợt')) {
+            return;
+        }
 
         const candidates = [
             tr.getAttribute('data-id'),
@@ -4631,39 +4638,59 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
             tr.dataset?.historyId,
             tr.querySelector('[data-id]')?.getAttribute('data-id'),
             tr.querySelector('[data-history-id]')?.getAttribute('data-history-id'),
-            tr.querySelector('input[type="checkbox"]')?.value
+            tr.querySelector('button[onclick*="delete"], button[onclick*="Delete"], a[onclick*="delete"]')?.getAttribute('onclick')
         ];
 
-        for (const val of candidates) {
-            if (val !== undefined && val !== null && String(val).trim() !== '' && !Number.isNaN(Number(val))) {
-                displayedIds.push(Number(val));
+        for (const rawVal of candidates) {
+            if (rawVal === undefined || rawVal === null) continue;
+
+            // Nếu lấy từ chuỗi onclick như deleteHistory(123) thì trích xuất số
+            const strVal = String(rawVal).trim();
+            if (!strVal) continue;
+
+            if (/^\d+$/.test(strVal)) {
+                displayedIds.push(Number(strVal));
+                break;
+            }
+
+            const matchNum = strVal.match(/\((\d+)\)/);
+            if (matchNum && matchNum[1]) {
+                displayedIds.push(Number(matchNum[1]));
                 break;
             }
         }
     });
 
-    // 2. Nếu chưa lấy được từ DOM, lấy trực tiếp từ DataTables đang hiển thị (trang hiện tại / sau filter)
-    if (displayedIds.length === 0 && window.$ && $.fn.DataTable) {
-        $.fn.dataTable.tables({ visible: true, api: true }).every(function () {
-            const dt = this;
-            // Kiểm tra xem có phải bảng lịch sử kiểm kê không
-            const headersText = $(dt.table().header()).text().toLowerCase();
-            if (headersText.includes('mã tài sản') || headersText.includes('kiểm kê')) {
-                dt.rows({ page: 'current' }).data().each(d => {
-                    if (!d) return;
-                    if (Array.isArray(d)) {
-                        // Trường hợp mảng: thử tìm số nguyên dương ở các cột đầu/cuối nếu cần
-                        const possibleId = d.find(item => typeof item === 'number' || (/^\d+$/.test(String(item || '').trim()) && Number(item) > 0));
-                        if (possibleId) displayedIds.push(Number(possibleId));
-                    } else if (typeof d === 'object') {
-                        const rawId = d.id ?? d.historyId ?? d.HistoryId ?? d.ID;
-                        if (rawId !== undefined && rawId !== null && !Number.isNaN(Number(rawId))) {
+    // 2. Dự phòng an toàn với DataTables (kiểm tra kỹ hàm tồn tại trước khi gọi)
+    if (displayedIds.length === 0 && window.$ && $.fn && $.fn.DataTable) {
+        try {
+            const dtInstance = $.fn.DataTable.isDataTable('#tblHistory')
+                ? $('#tblHistory').DataTable()
+                : null;
+
+            if (dtInstance && typeof dtInstance.rows === 'function') {
+                const rowsApi = dtInstance.rows({ page: 'current' });
+                const rowsData = rowsApi && typeof rowsApi.data === 'function' ? rowsApi.data() : [];
+
+                if (Array.isArray(rowsData)) {
+                    rowsData.forEach(d => {
+                        const rawId = d && (d.id ?? d.historyId ?? d.HistoryId ?? d.ID);
+                        if (rawId !== undefined && rawId !== null && /^\d+$/.test(String(rawId).trim())) {
                             displayedIds.push(Number(rawId));
                         }
-                    }
-                });
+                    });
+                } else if (rowsData && typeof rowsData.each === 'function') {
+                    rowsData.each(d => {
+                        const rawId = d && (d.id ?? d.historyId ?? d.HistoryId ?? d.ID);
+                        if (rawId !== undefined && rawId !== null && /^\d+$/.test(String(rawId).trim())) {
+                            displayedIds.push(Number(rawId));
+                        }
+                    });
+                }
             }
-        });
+        } catch (dtErr) {
+            console.warn('Không thể đọc ID từ DataTable:', dtErr);
+        }
     }
 
     const uniqueIds = [...new Set(displayedIds.filter(n => Number.isInteger(n) && n > 0))];
@@ -4695,9 +4722,10 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
 
     if (data.success) {
         Swal.fire('Thành công', data.message, 'success');
-        if (typeof reloadHistoryTable === 'function') reloadHistoryTable();
-        else if (window.$ && $.fn.DataTable) {
-            $.fn.dataTable.tables({ api: true }).ajax?.reload(null, false);
+        if (typeof reloadHistoryTable === 'function') {
+            reloadHistoryTable();
+        } else if (window.$ && $.fn && $.fn.DataTable && $.fn.DataTable.isDataTable('#tblHistory')) {
+            $('#tblHistory').DataTable().ajax.reload(null, false);
         }
     } else {
         Swal.fire('Lỗi', data.error || 'Không thể xóa dữ liệu!', 'error');
