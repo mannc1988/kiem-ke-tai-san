@@ -4617,17 +4617,49 @@ const auditLogTable = $('#auditLogDataTable').DataTable({
         }
         // 1. Xóa theo các dòng đang hiển thị trên màn hình / DataTable
 async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
+    // Helper cập nhật nội dung Modal đang xóa (giống ảnh mẫu)
+    const openDeletingModal = (titleText, subText) => {
+        Swal.fire({
+            title: titleText || 'Đang xóa dữ liệu kiểm kê...',
+            html: subText || 'Vui lòng chờ trong giây lát...',
+            allowOutsideClick: false,
+            allowEscapeKey: false,
+            showConfirmButton: false,
+            didOpen: () => {
+                Swal.showLoading();
+            }
+        });
+    };
+
+    const updateDeleteModal = (titleText, subText) => {
+        const titleEl = Swal.getTitle();
+        const htmlContainer = Swal.getHtmlContainer();
+        if (titleEl && titleText) titleEl.textContent = titleText;
+        if (htmlContainer && subText) htmlContainer.innerHTML = subText;
+    };
+
+    const reloadTableSafe = () => {
+        if (typeof reloadHistoryTable === 'function') {
+            reloadHistoryTable();
+        } else if (window.$ && $.fn && $.fn.DataTable && $.fn.DataTable.isDataTable('#tblHistory')) {
+            $('#tblHistory').DataTable().ajax.reload(null, false);
+        }
+    };
+
+    // 1. Lấy danh sách ID các dòng đang hiển thị trên màn hình
     const displayedIds = [];
 
-    // 1. Ưu tiên lấy trực tiếp từ các dòng <tr> đang hiển thị trên bảng lịch sử kiểm kê
     document.querySelectorAll('#tblHistory tbody tr, #lichSuTable tbody tr, table tbody tr').forEach(tr => {
-        // Bỏ qua dòng trống của DataTables
         if (tr.querySelector('td.dataTables_empty')) return;
 
-        // Bỏ qua nếu dòng không nằm trong khu vực lịch sử kiểm kê (ví dụ lỡ có bảng danh mục tài sản khác)
         const tableEl = tr.closest('table');
         const headerText = (tableEl?.querySelector('thead')?.innerText || '').toLowerCase();
-        if (headerText && !headerText.includes('mã tài sản') && !headerText.includes('kiểm kê') && !headerText.includes('đợt')) {
+        if (
+            headerText &&
+            !headerText.includes('mã tài sản') &&
+            !headerText.includes('kiểm kê') &&
+            !headerText.includes('đợt')
+        ) {
             return;
         }
 
@@ -4643,8 +4675,6 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
 
         for (const rawVal of candidates) {
             if (rawVal === undefined || rawVal === null) continue;
-
-            // Nếu lấy từ chuỗi onclick như deleteHistory(123) thì trích xuất số
             const strVal = String(rawVal).trim();
             if (!strVal) continue;
 
@@ -4661,7 +4691,7 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
         }
     });
 
-    // 2. Dự phòng an toàn với DataTables (kiểm tra kỹ hàm tồn tại trước khi gọi)
+    // Dự phòng lấy từ DataTable nếu DOM chưa gắn data-id
     if (displayedIds.length === 0 && window.$ && $.fn && $.fn.DataTable) {
         try {
             const dtInstance = $.fn.DataTable.isDataTable('#tblHistory')
@@ -4669,9 +4699,7 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
                 : null;
 
             if (dtInstance && typeof dtInstance.rows === 'function') {
-                const rowsApi = dtInstance.rows({ page: 'current' });
-                const rowsData = rowsApi && typeof rowsApi.data === 'function' ? rowsApi.data() : [];
-
+                const rowsData = dtInstance.rows({ page: 'current' }).data();
                 if (Array.isArray(rowsData)) {
                     rowsData.forEach(d => {
                         const rawId = d && (d.id ?? d.historyId ?? d.HistoryId ?? d.ID);
@@ -4700,6 +4728,7 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
         return;
     }
 
+    // 2. Hỏi xác nhận trước khi xóa
     const confirmRes = await Swal.fire({
         title: 'Xác nhận xóa theo màn hình hiển thị?',
         html: `Bạn sắp xóa <strong>${uniqueIds.length}</strong> bản ghi kiểm kê đang hiển thị trên màn hình.<br><span class="text-danger small">Hành động này sẽ ghi nhật ký xóa và không thể hoàn tác!</span>`,
@@ -4713,22 +4742,39 @@ async function deleteDisplayedHistory(currentUser = 'Hệ thống') {
 
     if (!confirmRes.isConfirmed) return;
 
-    const resp = await fetch(`${API_URL}?action=delete_history_batch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: uniqueIds, currentUser })
-    });
-    const data = await resp.json();
+    // 3. Mở màn hình đang xóa & cập nhật tiến trình từng dòng
+    openDeletingModal(
+        'Đang xóa dữ liệu kiểm kê...',
+        `Đang chuẩn bị xóa <strong>1 / ${uniqueIds.length}</strong> bản ghi đang hiển thị...`
+    );
 
-    if (data.success) {
-        Swal.fire('Thành công', data.message, 'success');
-        if (typeof reloadHistoryTable === 'function') {
-            reloadHistoryTable();
-        } else if (window.$ && $.fn && $.fn.DataTable && $.fn.DataTable.isDataTable('#tblHistory')) {
-            $('#tblHistory').DataTable().ajax.reload(null, false);
+    try {
+        for (let i = 0; i < uniqueIds.length; i++) {
+            updateDeleteModal(
+                'Đang xóa dữ liệu kiểm kê...',
+                `Đang xử lý xóa dòng <strong>${i + 1} / ${uniqueIds.length}</strong> (ID: #${uniqueIds[i]})...`
+            );
+            await new Promise(r => setTimeout(r, 60));
         }
-    } else {
-        Swal.fire('Lỗi', data.error || 'Không thể xóa dữ liệu!', 'error');
+
+        const resp = await fetch(`${API_URL}?action=delete_history_batch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: uniqueIds, currentUser })
+        });
+        const data = await resp.json();
+
+        Swal.close();
+
+        if (data.success) {
+            await Swal.fire('Thành công', data.message, 'success');
+            reloadTableSafe();
+        } else {
+            Swal.fire('Lỗi', data.error || 'Không thể xóa dữ liệu!', 'error');
+        }
+    } catch (err) {
+        Swal.close();
+        Swal.fire('Lỗi', 'Không thể kết nối tới máy chủ để xóa dữ liệu!', 'error');
     }
 }
 // 2. Xóa toàn bộ dữ liệu kiểm kê (hỏi xác nhận 2 bước / nhập từ khóa an toàn)
