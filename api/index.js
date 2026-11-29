@@ -1521,7 +1521,6 @@ if (action === 'server_history2') {
             let duplicateCount = 0;
             let batchErrors = [];
 
-            // Đọc toàn bộ lịch sử hiện có để kiểm tra trùng (dotId + tsId) sau khi giải mã AES
             const [allHistories] = await connection.execute('SELECT dotId, tsId FROM lich_su_kk');
             const existingPairs = new Set();
             for (const row of allHistories) {
@@ -1536,7 +1535,7 @@ if (action === 'server_history2') {
                 const p = payloads[i] || {};
                 const {
                     tsId, phong_ban, so_serial, nguoiKK, ghiChu,
-                    dotId, ket_qua_kk, phuong_an_xl, tep_dinh_kem, thoiGian, tsName
+                    dotId, ket_qua_kk, phuong_an_xl, tep_dinh_kem, thoiGian, thoi_gian, tsName
                 } = p;
 
                 if (!dotId || !tsId) {
@@ -1561,7 +1560,12 @@ if (action === 'server_history2') {
                 const decKetQua = decryptData(ket_qua_kk || 'Khớp danh mục') || 'Khớp danh mục';
                 const decPhuongAn = decryptData(phuong_an_xl || 'Giữ nguyên') || 'Giữ nguyên';
                 const decTepDinhKem = decryptData(tep_dinh_kem || '') || '';
-                const decThoiGian = decryptData(thoiGian) || new Date().toLocaleString('vi-VN');
+
+                // Tự động điền thời gian thực nếu cột thoi_gian / thoiGian bỏ trống
+                const rawTimeInput = thoi_gian !== undefined ? thoi_gian : thoiGian;
+                const decryptedTime = rawTimeInput ? decryptData(rawTimeInput).toString().trim() : '';
+                const decThoiGian = decryptedTime || new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+
                 const decTsName = decryptData(tsName) || '';
 
                 const encTsId = encryptData(rawTargetTsId);
