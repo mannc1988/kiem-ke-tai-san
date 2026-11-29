@@ -1696,7 +1696,98 @@ if (action === 'server_history2') {
 
             return res.json({ success: true, message: 'Đã cập nhật lịch sử thành công!' });
         }
+        // 7.2. XÓA LỊCH SỬ KIỂM KÊ THEO MÀN HÌNH / DANH SÁCH ĐANG HIỂN THỊ (LOG: DELETE)
+        if (action === 'delete_history_batch' && req.method === 'POST') {
+            const { ids, currentUser } = req.body;
 
+            if (!ids || !Array.isArray(ids) || ids.length === 0) {
+                return res.status(400).json({ success: false, error: 'Không có bản ghi nào trên màn hình để xóa!' });
+            }
+
+            const cleanIds = ids
+                .map(id => Number(id))
+                .filter(id => Number.isInteger(id) && id > 0);
+
+            if (cleanIds.length === 0) {
+                return res.status(400).json({ success: false, error: 'Danh sách ID không hợp lệ!' });
+            }
+
+            const placeholders = cleanIds.map(() => '?').join(',');
+            const [targetRows] = await connection.execute(
+                `SELECT * FROM lich_su_kk WHERE id IN (${placeholders})`,
+                cleanIds
+            );
+
+            if (targetRows.length === 0) {
+                return res.status(404).json({ success: false, error: 'Không tìm thấy dữ liệu kiểm kê phù hợp để xóa!' });
+            }
+
+            const [delResult] = await connection.execute(
+                `DELETE FROM lich_su_kk WHERE id IN (${placeholders})`,
+                cleanIds
+            );
+
+            for (const row of targetRows) {
+                const oldRowPlain = decryptObjectFields(row);
+                await logAssetAction(connection, {
+                    ts_id: (oldRowPlain && oldRowPlain.tsId) || 'UNKNOWN',
+                    action_type: 'DELETE',
+                    performed_by: currentUser || 'Hệ thống',
+                    old_data: oldRowPlain,
+                    new_data: null,
+                    note: `Xóa theo màn hình hiển thị - lịch sử kiểm kê ID: ${row.id}`
+                });
+            }
+
+            return res.json({
+                success: true,
+                deletedCount: delResult.affectedRows,
+                message: `Đã xóa ${delResult.affectedRows} bản ghi kiểm kê đang hiển thị!`
+            });
+        }
+
+        // 7.3. XÓA TOÀN BỘ DỮ LIỆU LỊCH SỬ KIỂM KÊ (LOG: DELETE)
+        if (action === 'delete_all_history' && req.method === 'POST') {
+            const { currentUser, confirmText } = req.body;
+
+            // Bảo vệ lớp xác nhận phía server
+            if (confirmText !== 'XOA TAT CA') {
+                return res.status(400).json({
+                    success: false,
+                    error: 'Vui lòng nhập chính xác cụm từ "XOA TAT CA" để xác nhận xóa toàn bộ!'
+                });
+            }
+
+            const [allHistoryRows] = await connection.execute('SELECT * FROM lich_su_kk ORDER BY id DESC');
+
+            if (allHistoryRows.length === 0) {
+                return res.json({
+                    success: true,
+                    deletedCount: 0,
+                    message: 'Hiện không có dữ liệu lịch sử kiểm kê nào trong hệ thống.'
+                });
+            }
+
+            const [delResult] = await connection.execute('DELETE FROM lich_su_kk');
+
+            for (const row of allHistoryRows) {
+                const oldRowPlain = decryptObjectFields(row);
+                await logAssetAction(connection, {
+                    ts_id: (oldRowPlain && oldRowPlain.tsId) || 'UNKNOWN',
+                    action_type: 'DELETE',
+                    performed_by: currentUser || 'Hệ thống',
+                    old_data: oldRowPlain,
+                    new_data: null,
+                    note: `Xóa toàn bộ dữ liệu kiểm kê (xóa bản ghi ID: ${row.id})`
+                });
+            }
+
+            return res.json({
+                success: true,
+                deletedCount: delResult.affectedRows,
+                message: `Đã xóa toàn bộ ${delResult.affectedRows} bản ghi lịch sử kiểm kê!`
+            });
+        }
         // 8. UPLOAD MỌI LOẠI FILE QUA GOOGLE APPS SCRIPT WEB APP
         if (action === 'upload_drive' && req.method === 'POST') {
             const { fileName, fileData, mimeType } = req.body;
